@@ -1,6 +1,6 @@
 {
   "name": "statconverter",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Statistical package converter using the DDI standard interface",
   "main": "dist/main.js",
   "scripts": {
