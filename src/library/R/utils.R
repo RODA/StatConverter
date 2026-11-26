@@ -59,64 +59,150 @@ env$run_cmd <- local({
     }
 })
 
-env$dataset_metadata <- function() {
-    extract_values <- function(x) {
-        labels_attr <- attr(x, "labels", exact = TRUE)
-        labels_fun <- tryCatch(labels(x), error = function(e) NULL)
-        labels <- labels_attr
-
-        if (is.null(labels) || length(labels) == 0) {
-            labels <- labels_fun
-        }
-
-        if (is.null(labels) || length(labels) == 0) {
-            return(list())
-        }
-
-        if (is.data.frame(labels)) {
-            nms <- tolower(names(labels))
-            vals_col <- NULL
-            labs_col <- NULL
-
-            if (is.element("value", nms)) vals_col <- labels[[which(nms == "value")[1]]]
-            if (is.element("values", nms)) vals_col <- labels[[which(nms == "values")[1]]]
-            if (is.element("label", nms)) labs_col <- labels[[which(nms == "label")[1]]]
-            if (is.element("labels", nms)) labs_col <- labels[[which(nms == "labels")[1]]]
-            if (is.null(vals_col) && ncol(labels) >= 1) vals_col <- labels[[1]]
-            if (is.null(labs_col) && ncol(labels) >= 2) labs_col <- labels[[2]]
-
-            values <- as.character(unname(vals_col))
-            names(values) <- as.character(unname(labs_col))
-        } else {
-            values <- as.character(unname(labels))
-            names(values) <- as.character(names(labels))
-        }
-
-        named_values <- as.list(names(values))
-        names(named_values) <- unname(values)
-        return(named_values)
+env$dataset_metadata <- function(dataset) {
+    if (!is.data.frame(dataset)) {
+        stop("The source file contains no readable dataset.")
     }
-
-    # Preview only needs labels, formats, and variable annotations; type inference
-    # is expensive on wide files and is not consumed by the UI.
-    meta <- collectRMetadata(dataset, infer_type = FALSE)
-    return(lapply(
-        names(meta),
-        function(varname) {
-            x <- meta[[varname]]
-            variable <- dataset[[varname]]
-
-            x$values <- extract_values(variable)
-            x$selected <- list(TRUE)
-
-            if (is.null(x$label)) {
-                x$label <- attr(variable, "label", exact = TRUE)
-            }
-
-            return(x)
+    lapply(seq_along(dataset), function(i) {
+        name <- names(dataset)[i]
+        column <- dataset[[i]]
+        labels <- attr(column, "labels", exact = TRUE)
+        values <- list()
+        if (length(labels) && !is.null(names(labels))) {
+            values <- as.list(names(labels))
+            names(values) <- as.character(unname(labels))
         }
-    ) |> stats::setNames(names(meta)))
+        label <- attr(column, "label", exact = TRUE)
+        list(name = name, label = if (length(label)) as.character(label[[1]]), values = values)
+    })
 }
 
-# Hide the helper reference symbol to avoid polluting the workspace
+
+# Apply the same row/column expressions as subset.data.frame. Base row indexing
+# drops custom attributes on plain vectors, so keep the selected columns' metadata.
+env$subset_spss <- function(data, subset, select) {
+    columns <- if (missing(select)) seq_along(data) else {
+        positions <- setNames(as.list(seq_along(data)), names(data))
+        eval(substitute(select), positions, parent.frame())
+    }
+    selected <- data[, columns, drop = FALSE]
+    if (missing(subset)) {
+        return(selected)
+    }
+    rows <- eval(substitute(subset), data, parent.frame())
+    if (!is.logical(rows)) {
+        stop("Case selection must return a logical vector.")
+    }
+    result <- selected[rows & !is.na(rows), , drop = FALSE]
+    variable_attributes <- c("label", "labels", "na_values", "na_range", "format.spss",
+        "width", "display_width", "spss.attributes", "spss_metadata", "measurement", "decimals")
+    for (i in seq_along(result)) {
+        metadata <- attributes(selected[[i]])
+        for (key in intersect(names(metadata), variable_attributes)) {
+            attr(result[[i]], key) <- metadata[[key]]
+        }
+    }
+    result
+}
+
+# An external-data DDI codebook uses a CSV with the same stem. Inspect only
+# the markup. The replacement decision must never deserialize the old dataset.
+env$uses_external_csv <- function(file) {
+    doc <- tryCatch(xml2::read_xml(file, options = c("NONET", "HUGE")), error = function(e) NULL)
+    if (is.null(doc)) {
+        return(FALSE)
+    }
+    descriptor <- "/*[local-name()='codeBook']/*[local-name()='fileDscr']"
+    raw <- paste0(descriptor, "/*[local-name()='notes' and @ID='rawdata' and contains(@subject,'serialized')]")
+    length(xml2::xml_find_all(doc, descriptor)) > 0L && !length(xml2::xml_find_all(doc, raw))
+}
+
+env$prepare_spss_missing <- function(x, name) {
+    codes <- unique(attr(x, "na_values", exact = TRUE))
+    bounds <- attr(x, "na_range", exact = TRUE)
+    if (!length(codes) && !length(bounds)) {
+        return(x)
+    }
+    fail <- function() stop(sprintf(
+        "SPSS cannot preserve the user-missing definition for '%s'. Use at most three distinct codes, or a numeric range and one additional code.", name
+    ), call. = FALSE)
+    if (anyNA(codes)) {
+        fail()
+    }
+    if (length(bounds)) {
+        if (!is.numeric(bounds) || is.character(x) || length(bounds) != 2L ||
+            anyNA(bounds) || bounds[1] > bounds[2]) {
+            fail()
+        }
+        if (bounds[1] == bounds[2]) {
+            codes <- unique(c(codes, bounds[1]))
+            bounds <- NULL
+        } else {
+            codes <- codes[codes < bounds[1] | codes > bounds[2]]
+        }
+    }
+    if (length(codes) > (if (length(bounds)) 1L else 3L)) {
+        fail()
+    }
+    attr(x, "na_range") <- bounds
+    attr(x, "na_values") <- if (length(codes)) codes
+    x
+}
+
+# Keep DDIwR responsible for reading, recoding and writing the destination format.
+env$export_dataset <- function(from, to, ...) {
+    input <- tolower(tools::file_ext(from))
+    output <- tolower(tools::file_ext(to))
+    options <- list(...)
+    read_input <- function() {
+        args <- options[intersect(names(options), c("encoding", "recode", "harmonize", "chartonum"))]
+        do.call(DDIwR::convert, c(list(from = from, declared = FALSE), args))
+    }
+
+    spss <- is.element(output, c("sav", "zsav", "por"))
+    if (spss || (is.element(input, c("rds", "xml")) && output == "dta")) {
+        data <- read_input()
+        if (!is.data.frame(data)) {
+            stop("The source file contains no readable dataset.")
+        }
+        # Serialized haven vectors carry vctrs dispatch classes even when haven is
+        # absent. DDIwR consumes the storage vector and its label/missing attributes.
+        for (i in seq_along(data)) {
+            x <- data[[i]]
+            if (inherits(x, "haven_labelled")) {
+                class(x) <- setdiff(class(x), c("haven_labelled_spss", "haven_labelled", "vctrs_vctr"))
+                data[[i]] <- x
+            }
+        }
+        if (spss) {
+            if (!is.null(options$subset)) {
+                data <- eval(str2lang(paste0("subset_spss(data, ", options$subset, ")")))
+                options$subset <- NULL
+            }
+            for (i in seq_along(data)) {
+                data[[i]] <- prepare_spss_missing(data[[i]], names(data)[i])
+            }
+        }
+        return(invisible(do.call(DDIwR::convert, c(list(from = quote(data), to = to), options))))
+    }
+
+    if (output == "xpt" && !is.element("setup", names(formals(DDIwR::convert)))) {
+        # Legacy writers place the SAS setup file beside their input. Isolate it
+        # so an error or canceled overwrite can never alter the source directory.
+        scratch <- tempfile()
+        dir.create(scratch)
+        on.exit(unlink(scratch, recursive = TRUE), add = TRUE)
+        stem <- tools::file_path_sans_ext(basename(to))
+        intermediate <- file.path(scratch, paste0(stem, ".rds"))
+        saveRDS(read_input(), intermediate)
+        DDIwR::convert(intermediate, to = to, ...)
+        companion <- file.path(scratch, paste0(stem, ".sas"))
+        if (file.exists(companion) && !file.copy(companion, dirname(to))) {
+            stop("Could not stage the SAS setup file.")
+        }
+    } else {
+        DDIwR::convert(from, to = to, ...)
+    }
+    invisible(NULL)
+}
 rm(env)

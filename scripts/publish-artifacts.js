@@ -3,9 +3,12 @@
 
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const os = require('node:os');
+const { spawnSync, execFileSync } = require('child_process');
 
-const { projectRoot, productDmgPaths, updateChannelPaths } = require('./artifact-paths');
+const { projectRoot, productDmgPaths, outputDir, appBundleName } = require('./artifact-paths');
+
+const { readChannel, verifyZip, verifyBundle } = require('./update-channel');
 
 const targetRepo = String(process.env.SC_PUBLISH_REPO || 'RODA/StatConverter').trim();
 const targetTag = String(process.env.SC_PUBLISH_TAG || 'latest').trim();
@@ -143,13 +146,24 @@ function main() {
         console.warn('Not running on macOS, so the staple check was skipped.');
     }
 
-    const updatePaths = updateChannelPaths();
-    if (!updatePaths.some((entry) => entry.endsWith('-mac.yml'))) {
-        console.warn(
-            'No <channel>-mac.yml found, so this upload carries no auto-update metadata.'
-        );
-    }
-
+    const updatePaths = ['arm64', 'x64'].flatMap(arch => {
+        const channel = readChannel(outputDir, arch);
+        verifyZip(channel);
+        if (process.platform === 'darwin') {
+            const extracted = fs.mkdtempSync(path.join(os.tmpdir(), 'statconverter-publish-'));
+            try {
+                execFileSync('ditto', ['-x', '-k', channel.zip, extracted]);
+                const bundle = path.join(extracted, appBundleName());
+                verifyBundle(bundle, arch);
+                assertStapled([bundle]);
+            } finally {
+                fs.rmSync(extracted, { recursive: true, force: true });
+            }
+        }
+        const map = channel.zip + '.blockmap';
+        if (!fs.statSync(map).size) fail('Empty block map: ' + map);
+        return [channel.zip, map, channel.metadata];
+    });
     const filePaths = [...dmgPaths, ...updatePaths];
     upload(filePaths);
 

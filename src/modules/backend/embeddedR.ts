@@ -125,9 +125,10 @@ class EmbeddedRWorker {
 
         rl.on("line", (line: string) => this.handleLine(line));
         proc.stderr!.on("data", (chunk: Buffer) => {
-            stderrBuf += chunk.toString();
+            if (!this.initialized) stderrBuf = (stderrBuf + chunk.toString()).slice(-8192);
         });
 
+        proc.stdin!.on("error", (error) => this.rejectAllPending(error));
         proc.on("exit", (code: number | null, signal: NodeJS.Signals | null) => {
             if (this.proc !== proc) {
                 return;
@@ -182,7 +183,7 @@ class EmbeddedRWorker {
             }
         }, 8000);
 
-        this.readyPromise.finally(() => clearTimeout(initTimeout));
+        void this.readyPromise.then(() => clearTimeout(initTimeout), () => clearTimeout(initTimeout));
 
         if (runtimeLibraryDir && fs.existsSync(runtimeLibraryDir)) {
             this.proc.stdin?.write(`.libPaths(c(${JSON.stringify(runtimeLibraryDir)}, .libPaths()))\n`);
@@ -202,16 +203,22 @@ class EmbeddedRWorker {
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
             this.pending.set(id, { resolve: (value) => resolve(String(value ?? "")), reject });
-            const wrapped = `local({ tryCatch({ .sc_res <- ( ${expr} ); cat(jsonlite::toJSON(list(id=${id},status="ok",result=.sc_res), auto_unbox=TRUE, null="null"), "\\n", sep="") }, error=function(e) { cat(jsonlite::toJSON(list(id=${id},status="error",message=conditionMessage(e)), auto_unbox=TRUE, null="null"), "\\n", sep="") }) })`;
-            const ok = this.proc!.stdin!.write(wrapped + "\n");
-            if (!ok) {
-                this.pending.delete(id);
-                reject(new Error("Failed to send expression to embedded R"));
-            }
+            // R reads console input line by line. Split long expressions at Unicode boundaries.
+            const parts = expr.match(/[\s\S]{1,1500}/gu) || [""];
+            const expression = parts.length === 1 ? expr
+                : "eval(parse(text=paste0(\n" + parts.map(part => JSON.stringify(part)).join(",\n") + "\n)))";
+            const wrapped = `local({ tryCatch({ .sc_res <- ( ${expression} ); cat(jsonlite::toJSON(list(id=${id},status="ok",result=.sc_res), auto_unbox=TRUE, null="null"), "\\n", sep="") }, error=function(e) { cat(jsonlite::toJSON(list(id=${id},status="error",message=conditionMessage(e)), auto_unbox=TRUE, null="null"), "\\n", sep="") }) })`;
+            this.proc!.stdin!.write(wrapped + "\n", (error) => {
+                if (error && this.pending.delete(id)) reject(error);
+            });
         });
     }
 
+    get ready(): boolean { return this.initialized && !this.stopping; }
+
     stop() {
+        if (this.stopping) return;
+        if (!this.initialized) this.readyReject?.(new Error("Embedded R session stopped"));
         const proc = this.proc;
         this.stopping = true;
         this.rejectAllPending(new Error("Embedded R session stopped"));
@@ -322,8 +329,10 @@ class EmbeddedRWorker {
     }
 }
 
-const embeddedRWorker = new EmbeddedRWorker();
+let embeddedRWorker = new EmbeddedRWorker();
+let starting: Promise<void> | null = null;
 let embeddedRscriptPath: string | null = null;
+let runtimeGeneration = 0;
 
 const resolveRuntimeLibraryDirFromRscript = (rscriptPath: string | null): string | null => {
     if (!rscriptPath) {
@@ -370,10 +379,14 @@ const getNativeRscriptCandidates = (): RscriptCandidate[] => {
     return candidates;
 };
 
-export async function initEmbeddedR(): Promise<void> {
-    if (embeddedRscriptPath) {
-        return;
-    }
+export function initEmbeddedR(): Promise<void> {
+    if (embeddedRWorker.ready) return Promise.resolve();
+    if (!starting) starting = startRuntime(runtimeGeneration).finally(() => { starting = null; });
+    return starting;
+}
+
+async function startRuntime(generation: number): Promise<void> {
+    embeddedRscriptPath = null;
 
     const libraryDir = resolveBundledRDir({ fromDir: __dirname });
     const candidates = getNativeRscriptCandidates();
@@ -381,10 +394,12 @@ export async function initEmbeddedR(): Promise<void> {
 
     for (const candidate of candidates) {
         try {
+            embeddedRWorker = new EmbeddedRWorker();
             await embeddedRWorker.start(candidate.rscriptPath, libraryDir, candidate.runtimeLibraryDir);
             embeddedRscriptPath = candidate.rscriptPath;
             return;
         } catch (error) {
+            if (generation !== runtimeGeneration) throw error;
             const message = error instanceof Error ? error.message : String(error);
             errors.push(`${candidate.rscriptPath}: ${message}`);
         }
@@ -403,10 +418,11 @@ export async function evalRString(expr: string): Promise<string> {
 }
 
 export function getEmbeddedRscriptPath(): string | null {
-    return embeddedRscriptPath;
+    return embeddedRWorker.ready ? embeddedRscriptPath : null;
 }
 
 export function shutdownEmbeddedR(): void {
+    runtimeGeneration++;
     embeddedRWorker.stop();
     embeddedRscriptPath = null;
 }

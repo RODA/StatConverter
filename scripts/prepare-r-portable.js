@@ -4,7 +4,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const https = require('https');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
+const { pipeline } = require('node:stream/promises');
+const { evaluate, conversionPackageCheck, verifyRuntime } = require('./verify-runtime');
 
 const root = path.resolve(__dirname, '..');
 const targetDir = path.join(root, 'R-runtime');
@@ -13,6 +15,7 @@ const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'statconverter-r-portable-
 const DEFAULT_BASE_URL = 'https://github.com/dusadrian/binaries/releases/download/R_Portable';
 
 const ARCHIVE_FILENAMES = {
+  darwin: { x64: 'darwin-x86.tar.gz', arm64: 'darwin-arm64.tar.gz' },
   linux: {
     x64: 'linux-x86.tar.gz',
   },
@@ -71,7 +74,10 @@ function download(url, destination, headers = {}) {
         response.headers.location
       ) {
         response.resume();
-        download(response.headers.location, destination, headers).then(resolve, reject);
+        const next = new URL(response.headers.location, url);
+        const nextHeaders = { ...headers };
+        if (next.origin !== new URL(url).origin) delete nextHeaders.Authorization;
+        download(next.href, destination, nextHeaders).then(resolve, reject);
         return;
       }
 
@@ -82,9 +88,7 @@ function download(url, destination, headers = {}) {
       }
 
       const file = fs.createWriteStream(destination);
-      response.pipe(file);
-      file.on('finish', () => file.close(resolve));
-      file.on('error', reject);
+      pipeline(response, file).then(resolve, reject);
     });
 
     request.on('error', reject);
@@ -234,7 +238,6 @@ async function downloadGitHubRepoFile(owner, repo, ref, filePath, destination, t
 
   if (content && typeof content.download_url === 'string' && content.download_url) {
     await download(content.download_url, destination, {
-      Authorization: `Bearer ${token}`,
       'User-Agent': 'statconverter-prepare-r-portable',
     });
     return;
@@ -272,11 +275,6 @@ async function downloadPortableArchive(url, destination, token) {
   await download(url, destination);
 }
 
-function ensureCleanDir(dir) {
-  fs.rmSync(dir, { recursive: true, force: true });
-  fs.mkdirSync(dir, { recursive: true });
-}
-
 function detectExtractedRoot(dir) {
   const entries = fs.readdirSync(dir, { withFileTypes: true })
     .filter((entry) => entry.name !== '__MACOSX');
@@ -305,7 +303,40 @@ async function extractArchive(archivePath, extractDir) {
     return;
   }
 
-  await run('tar', ['-xzf', archivePath, '-C', extractDir]);
+  await run('tar', ['-xf', archivePath, '-C', extractDir]);
+}
+
+// The upstream portable archives can lag the converter. Build the known-good
+// DDIwR revision using a host toolchain matching the bundled R major/minor.
+async function updateConversionPackage(runtime) {
+  const lib = path.join(runtime, 'library');
+  const description = file => fs.readFileSync(path.join(lib, file, 'DESCRIPTION'), 'utf8');
+  const version = file => /^Version: (.+)$/m.exec(description(file))[1].trim();
+  const usable = evaluate(runtime, 'cat(tryCatch(' + conversionPackageCheck + ', error = function(e) FALSE))');
+  if (usable === 'TRUE') return;
+  const host = execFileSync('Rscript', ['--vanilla', '-e',
+    'cat(paste(R.version$major,sub("[.].*$","",R.version$minor),sep="."))'], { encoding: 'utf8' }).trim();
+  if (host !== version('base').split('.').slice(0, 2).join('.')) {
+    throw new Error('Install the R ' + version('base') + ' build toolchain to refresh this portable runtime.');
+  }
+  const revision = '3244b7c68d3f55165786fd45a1d47857f3991611';
+  const archive = path.join(tmpRoot, 'DDIwR.tar.gz');
+  await download('https://codeload.github.com/dusadrian/DDIwR/tar.gz/' + revision, archive);
+  const source = path.join(tmpRoot, 'DDIwR-source');
+  await extractArchive(archive, source);
+  const sourceDir = detectExtractedRoot(source);
+  execFileSync(process.platform === 'win32' ? 'R.exe' : 'R', ['CMD', 'INSTALL', '--no-multiarch',
+    '--no-test-load', '--no-docs', '--no-help', '-l', lib, sourceDir],
+    { stdio: 'inherit', env: { ...process.env, R_LIBS: lib } });
+  if (process.platform === 'darwin') {
+    const so = path.join(lib, 'DDIwR', 'libs', 'DDIwR.so');
+    const dependencies = execFileSync('otool', ['-L', so], { encoding: 'utf8' });
+    const externalR = /^\s+(\/[^\n]+?\/libR\.dylib) \(compatibility/m.exec(dependencies);
+    if (externalR) {
+      execFileSync('install_name_tool', ['-change', externalR[1], '@loader_path/../../../lib/libR.dylib', so]);
+      execFileSync('codesign', ['--force', '--sign', '-', so]);
+    }
+  }
 }
 
 async function main() {
@@ -327,17 +358,28 @@ async function main() {
   const archivePath = path.join(tmpRoot, resolvedArchiveName);
   const extractDir = path.join(tmpRoot, 'extract');
 
-  console.log(`[prepare:r-portable] Downloading ${url}`);
-  await downloadPortableArchive(url, archivePath, githubToken);
-
-  console.log(`[prepare:r-portable] Extracting ${resolvedArchiveName}`);
-  await extractArchive(archivePath, extractDir);
-
-  const extractedRoot = detectExtractedRoot(extractDir);
-  ensureCleanDir(targetDir);
-  fs.cpSync(extractedRoot, targetDir, { recursive: true });
-
-  console.log(`[prepare:r-portable] Prepared ${targetDir}`);
+  let source = process.env.SC_R_PORTABLE_DIR;
+  if (!source) {
+    await downloadPortableArchive(url, archivePath, githubToken);
+    await extractArchive(archivePath, extractDir);
+    source = detectExtractedRoot(extractDir);
+  }
+  const staging = fs.mkdtempSync(path.join(root, '.runtime-stage-'));
+  const candidate = path.join(staging, 'R-runtime');
+  const backup = path.join(staging, 'previous');
+  try {
+    fs.cpSync(source, candidate, { recursive: true, verbatimSymlinks: true });
+    await updateConversionPackage(candidate);
+    verifyRuntime(candidate);
+    if (fs.existsSync(targetDir)) fs.renameSync(targetDir, backup);
+    fs.renameSync(candidate, targetDir);
+  } catch (error) {
+    if (fs.existsSync(backup) && !fs.existsSync(targetDir)) fs.renameSync(backup, targetDir);
+    throw error;
+  } finally {
+    if (!fs.existsSync(backup) || fs.existsSync(targetDir)) fs.rmSync(staging, { recursive: true, force: true });
+  }
+  console.log('Prepared ' + targetDir);
 }
 
 main()

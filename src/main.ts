@@ -9,12 +9,12 @@
 // ./node_modules/.bin/electron-builder install-app-deps --arch arm64
 // ./node_modules/.bin/electron-builder install-app-deps --arch x64
 
-import { app, BrowserWindow, ipcMain, dialog, shell, Menu, session } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, Menu } from "electron";
 import * as path from "path";
-import * as fs from "fs";
-import * as interfaces from './library/interfaces';
-import { util } from "./library/helpers"; // , debugLog
-import { evalRString, initEmbeddedR, shutdownEmbeddedR } from "./modules/backend/embeddedR";
+
+import { formats, outputExtensions, Format, ConversionOptions, SourceRevision } from "./library/formats";
+import { previewSource, convertFile, SourceChangedError } from "./modules/conversion";
+import { initEmbeddedR, shutdownEmbeddedR } from "./modules/backend/embeddedR";
 
 // Environment detection: prefer app.isPackaged at runtime; fall back to NODE_ENV for dev tooling
 const production = app.isPackaged || process.env.NODE_ENV === 'production';
@@ -61,7 +61,7 @@ function normalizeSemverLike(version: string): string {
     return `${Number(major)}.${Number(minor)}.${Number(patch)}${suffix}`;
 }
 
-function initializeAutoUpdater() {
+async function initializeAutoUpdater() {
     const rawVersion = app.getVersion();
     const normalizedVersion = normalizeSemverLike(rawVersion);
 
@@ -69,11 +69,12 @@ function initializeAutoUpdater() {
         (app as Electron.App & { getVersion(): string }).getVersion = () => normalizedVersion;
     }
 
-    const { autoUpdater } = require("electron-updater") as typeof import("electron-updater");
+    const { autoUpdater } = await import("electron-updater");
     autoUpdaterInstance = autoUpdater;
     autoUpdaterInstance.autoDownload = false;
     autoUpdaterInstance.autoInstallOnAppQuit = false;
     autoUpdaterInstance.channel = UPDATE_CHANNEL;
+    autoUpdaterInstance.allowDowngrade = false;
     autoUpdaterInstance.setFeedURL({ provider: "generic", url: UPDATE_FEED_URL });
 
     let availableInfo: import("electron-updater").UpdateInfo | null = null;
@@ -228,33 +229,6 @@ function initializeAutoUpdater() {
     });
 }
 
-function normalizePathForR(filePath: string): string {
-    return (OS_Windows ? filePath.replace(/\\/g, "/") : filePath)
-        .replace(/'/g, "\\'");
-}
-
-function replaceAllLiteral(input: string, search: string, replacement: string): string {
-    return input.split(search).join(replacement);
-}
-
-function commandToHostPaths(command: string): string {
-    let resolved = command;
-
-    if (inputOutput.fileFrom) {
-        const fileFromPath = normalizePathForR(inputOutput.fileFrom);
-        const inputToken = `/input/${inputOutput.fileFromName}${inputOutput.fileFromExt}`;
-        resolved = replaceAllLiteral(resolved, inputToken, fileFromPath);
-    }
-
-    if (inputOutput.fileTo) {
-        const fileToPath = normalizePathForR(inputOutput.fileTo);
-        const outputToken = `/output/${inputOutput.fileToName}${inputOutput.fileToExt}`;
-        resolved = replaceAllLiteral(resolved, outputToken, fileToPath);
-    }
-
-    return resolved;
-}
-
 function createWindow() {
     // Create the browser window.
     mainWindow = new BrowserWindow({
@@ -340,216 +314,70 @@ app.whenReady().then(() => {
     });
 
     if (production) {
-        mainWindow.webContents.once("did-finish-load", initializeAutoUpdater);
-    }
-});
-
-
-ipcMain.on("outputType", (event, args) => {
-    inputOutput.fileToExt = args.extension;
-})
-
-ipcMain.on("selectFileTo", (event, args) => {
-    if (args.outputType === "Select file type") {
-        dialog.showMessageBox(mainWindow, {
-            type: "error",
-            title: "Error",
-            message: "Select output type"
-        });
-    } else {
-        const ext = util.getExtensionFromType(args.outputType);
-
-        dialog.showSaveDialog(mainWindow, {
-            title: "Select destination file",
-            // TODO:
-            // if this button is clicked before the input one,
-            // fileFromDir is empty
-            defaultPath: path.join(inputOutput.fileFromDir, inputOutput.fileFromName + ext),
-        })
-        .then((result) => {
-            if (!result.canceled) {
-                inputOutput.fileTo = "" + result.filePath;
-
-                const file = path.basename(inputOutput.fileTo);
-                const ext = path.extname(file);
-
-                inputOutput.outputType = util.getTypeFromExtension(ext);
-                inputOutput.fileToName = path.basename(inputOutput.fileTo, ext);
-                inputOutput.fileToDir = path.dirname(inputOutput.fileTo);
-                inputOutput.fileToExt = ext;
-
-                if (OS_Windows) {
-                    inputOutput.fileTo = inputOutput.fileTo.replace(/\\/g, '/');
-                    inputOutput.fileToDir = inputOutput.fileToDir.replace(/\\/g, '/');
-                }
-
-                mainWindow.webContents.send("selectFileTo-reply", inputOutput);
-            }
-        })
-        .catch((err) => {
-            consolog(err);
+        mainWindow.webContents.once("did-finish-load", () => {
+            void initializeAutoUpdater().catch(error => console.error("Could not initialize updates", error));
         });
     }
 });
 
 
-ipcMain.on("gotoRODA", () => {
-    shell.openExternal("http://www.roda.ro");
+ipcMain.on("gotoRODA", () => { void shell.openExternal("https://www.roda.ro"); });
+
+ipcMain.handle("chooseSource", async (_event, type: Format) => {
+    const format = formats[type];
+    const result = await dialog.showOpenDialog(mainWindow, {
+        title: "Select source file", properties: ["openFile"],
+        filters: [{ name: format.label, extensions: format.extensions }]
+    });
+    return result.canceled ? "" : result.filePaths[0];
 });
 
-ipcMain.on("selectFileFrom", (event, args) => {
-    if (args.inputType === "Select file type") {
-        dialog.showMessageBox(mainWindow, {
-            type: "error",
-            title: "Error",
-            message: "Select input type"
-        });
-    } else {
-        const info = util.fileFromInfo(args.inputType);
-        // debugLog("selectFileFrom dialog", args.inputType);
-
-        dialog.showOpenDialog(mainWindow, {
-            title: "Select source file",
-            filters: [
-                {
-                    name: info.fileTypeName,
-                    extensions: info.ext,
-                },
-            ],
-            properties: ["openFile"],
-        }).then(async (result) => {
-            if (!result.canceled) {
-                inputOutput.fileFrom = result.filePaths[0];
-                // debugLog("selectFileFrom chosen", inputOutput.fileFrom);
-
-                const file = path.basename(inputOutput.fileFrom);
-                const ext = path.extname(file);
-
-                inputOutput.inputType = util.getTypeFromExtension(ext);
-                inputOutput.fileFromName = path.basename(inputOutput.fileFrom, ext);
-                inputOutput.fileFromDir = path.dirname(inputOutput.fileFrom);
-
-                inputOutput.fileFromExt = ext;
-
-                if (OS_Windows) {
-                    inputOutput.fileFrom = inputOutput.fileFrom.replace(/\\/g, '/');
-                    inputOutput.fileFromDir = inputOutput.fileFromDir.replace(/\\/g, '/');
-                }
-                mainWindow.webContents.send("selectFileFrom-reply", inputOutput);
-            }
-            else {
-                // debugLog("selectFileFrom canceled");
-            }
-        });
+ipcMain.handle("chooseDestination", async (_event, type: Format, suggested: string) => {
+    const extensions = outputExtensions(type);
+    const result = await dialog.showSaveDialog(mainWindow, {
+        title: "Select destination file", defaultPath: suggested,
+        filters: [{ name: formats[type].label, extensions }]
+    });
+    if (result.canceled || !result.filePath) return "";
+    const chosen = path.parse(result.filePath);
+    if (!chosen.ext) return result.filePath + "." + extensions[0];
+    if (!extensions.includes(chosen.ext.toLowerCase().slice(1))) {
+        throw new Error("Choose a destination ending in " + extensions.map(ext => "." + ext).join(" or ") + ".");
     }
+    return result.filePath;
 });
 
+ipcMain.handle("previewFile", (_event, source: string, options: ConversionOptions) =>
+    previewSource(source, options));
 
-// Handle the command request
-ipcMain.on("sendCommand", async (event, args) => {
-    if (args.io && typeof args.io === "object") {
-        Object.assign(inputOutput, args.io);
-    }
-
-    const command = commandToHostPaths(args.command);
-    mainWindow.webContents.send("startLoader");
-
-    let output_dir_writable = true;
-    if (!util.isTrue(args.updateVariables)) {
-        try {
-            if (!inputOutput.fileTo) {
-                throw new Error("Missing output directory");
-            }
-            const outputDir = path.dirname(inputOutput.fileTo);
-            const probeFile = path.join(outputDir, `.statconverter-write-test-${Date.now()}.tmp`);
-            fs.writeFileSync(probeFile, "ok");
-            fs.unlinkSync(probeFile);
-        }
-        catch (error) {
-            output_dir_writable = false;
-        }
-    }
-
-    // TODO: a false updateVariables signals a save command: replace with a proper, explicit flag
-    if (util.isFalse(args.updateVariables) && util.isFalse(output_dir_writable)) {
-        dialog.showMessageBox(mainWindow, {
-            type: "error",
-            title: "Error",
-            message:"The target directory has writing constraints. Try saving into a different one."
-        });
-    } else {
-        // debugLog("sendCommand", command);
-
-        const result = await evalRString(`run_cmd(${JSON.stringify(command)}, return = FALSE)`);
-        const parsed = JSON.parse(result);
-        // debugLog("sendCommand parsed.ok", parsed.ok === true, "error", parsed.error ? parsed.error : "");
-        // consolog(parsed);
-
-
-        if (!parsed.ok && parsed.error) {
-            dialog.showMessageBox(mainWindow, {
-                type: "error",
-                title: "Error",
-                message: parsed.error
-            });
-
-            mainWindow.webContents.send("clearLoader");
-            throw parsed.error;
-        }
-
-        if (util.isTrue(args.updateVariables)) {
-            // consolog("main: updating variables");
-
-            const result = await evalRString(`run_cmd("dataset_metadata()")`);
-            const parsed = JSON.parse(result);
-
-            if (!parsed.ok && parsed.error) {
-                dialog.showMessageBox(mainWindow, {
-                    type: "error",
-                    title: "Error",
-                    message: parsed.error
+ipcMain.handle("convertFile", async (_event, source: string, destination: string, options: ConversionOptions, revision: SourceRevision) => {
+    if (!revision) throw new SourceChangedError();
+    try {
+        return await convertFile(source, destination, options, async (paths, csv) => {
+            if (csv) {
+                const choice = await dialog.showMessageBox(mainWindow, {
+                    type: "warning", title: "Replace DDI codebook?",
+                    message: "The new codebook embeds its data. The previous CSV may contain rows or columns excluded from this export.",
+                    detail: paths.join("\n") + "\n\nPrevious CSV: " + csv,
+                    buttons: ["Cancel", "Replace and Keep CSV", "Replace and Remove CSV"], defaultId: 0, cancelId: 0
                 });
-
-                mainWindow.webContents.send("clearLoader");
-                throw parsed.error;
+                return choice.response === 2 ? "remove-csv" : choice.response === 1;
             }
-
-            // mainWindow.webContents.send("consolog", parsed);
-            mainWindow.webContents.send("updateVariables", parsed.result);
-        }
+            const choice = await dialog.showMessageBox(mainWindow, {
+                type: "warning", title: "Replace existing files?",
+                message: paths.length === 1 ? "Replace this existing file?" : "Replace these existing files?",
+                detail: paths.join("\n"), buttons: ["Cancel", "Replace"], defaultId: 0, cancelId: 0
+            });
+            return choice.response === 1;
+        }, revision);
+    } catch (error) {
+        if (error instanceof SourceChangedError) return { sourceChanged: error.message };
+        throw error;
     }
-
-    mainWindow.webContents.send("clearLoader");
 });
 
-const inputOutput: interfaces.InputOutput = {
-    inputType: "",
-    fileFrom: "",
-    fileFromDir: "",
-    fileFromName: "",
-    fileFromExt: "",
-
-    outputType: "",
-    fileTo: "",
-    fileToDir: "",
-    fileToName: "",
-    fileToExt: ""
-};
-
-
-function consolog(x: any) {
-    mainWindow.webContents.send("consolog", x);
-}
-
-
-function consoletrace(x: any) {
-    mainWindow.webContents.send("consoletrace", x);
-}
-
-
-process.on('unhandledRejection', (error: Error, promise) => {
-    consoletrace(error);
-});
+ipcMain.handle("showError", (_event, message: string) =>
+    dialog.showMessageBox(mainWindow, { type: "error", title: "Conversion error", message }));
 
 app.on("window-all-closed", () => {
     app.quit();

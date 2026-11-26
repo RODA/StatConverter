@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<codeBook xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns="ddi:codebook:2_6" source="producer" xsi:schemaLocation="ddi:codebook:2_6 codebook.xsd" xml:lang="en">
+  <docDscr>
+    <citation>
+      <titlStmt>
+        <titl>Generic title</titl>
+        <IDNo agency="default">S0000</IDNo>
+      </titlStmt>
+      <prodStmt>
+        <prodDate date="2026-11-26 08:36:09">2026-11-26 08:36:09 PST</prodDate>
+        <software version="0.24">R package DDIwR</software>
+      </prodStmt>
+    </citation>
+  </docDscr>
+  <stdyDscr>
+    <citation>
+      <titlStmt>
+        <titl>Generic title</titl>
+        <IDNo agency="default">S0000</IDNo>
+      </titlStmt>
+      <distStmt>
+        <distrbtr>Name of the distributing institution</distrbtr>
+      </distStmt>
+      <holdings URI="http://www.default.eu">Description of the study holdings</holdings>
+    </citation>
+    <stdyInfo>
+      <abstract>Study abstract</abstract>
+    </stdyInfo>
+  </stdyDscr>
+  <fileDscr>
+    <fileTxt>
+      <fileName>d</fileName>
+      <dimensns>
+        <caseQnty>15</caseQnty>
+        <varQnty>2</varQnty>
+      </dimensns>
+      <fileType>R</fileType>
+    </fileTxt>
+    <notes ID="rawdata" subject="R dataset, serialized gzip" level="file">
+      eJy1kU1Lw0AQhrdJIzZgDejBg4ciIiJa0uazJz/wEwVradFb2WQ3phCTsptWvPmT9Q80btpdLHuQXlzCPMlkMvO+kxcdAKCC6loFqBpgRxv0r098lttiDwq76oybp19gfs4A5zqnwbnNucO5y9ng3OPc5zzgPOQ84jzmbAJ+qgoLFVAFtVJcAgOcsBtjKan3MB1nKcJpLpUrd5dSrdHrnl91zcFT9jCYJvR5wnIzZvZPk/+dl1SvzU1Svnp1xa+0FL5hyu2qIhmNCM1FX4pDtibxKo9HBC3sl40qhbQq7YZkk7E8JUwglafUYzjF6XAuO8FigD4Nc0KHZRQCUDYJErxoqcjzjFv42L8IPmJCYTu4z/xfbVVRq4gfOxJT1Fcia6yR7L0ptrFRVn+yUBTFt7zoGNK4rFKWezcsy0S+baGgY0UwND2ng6EJAwfZrbDt246oiwKX5S0XQmhiHLqeZ7vYbnWcAGHfi/wVtQuTmrwQHcEcNiPC
+      nAAAZj/DmXIk
+    </notes>
+  </fileDscr>
+  <dataDscr>
+    <var ID="RPAEP0UQoLUvlsWu" name="id" dcml="0">
+      <labl>Respondent</labl>
+      <valrng>
+        <range UNITS="INT" min="1" max="15"/>
+      </valrng>
+      <sumStat type="min">1</sumStat>
+      <sumStat type="max">15</sumStat>
+      <sumStat type="mean">8</sumStat>
+      <sumStat type="medn">8</sumStat>
+      <sumStat type="stdev">4.47213595499958</sumStat>
+      <sumStat type="vald" wgtd="not-wgtd">15</sumStat>
+      <sumStat type="invd" wgtd="not-wgtd">0</sumStat>
+      <varFormat type="numeric">F2.0</varFormat>
+    </var>
+    <var ID="HaOTBbyhrsa2bKo8" name="grp" dcml="0">
+      <labl>Group</labl>
+      <valrng>
+        <range UNITS="INT" min="1" max="3"/>
+      </valrng>
+      <sumStat type="vald" wgtd="not-wgtd">15</sumStat>
+      <sumStat type="invd" wgtd="not-wgtd">0</sumStat>
+      <catgry>
+        <catValu>1</catValu>
+        <labl>first</labl>
+        <catStat type="freq">5</catStat>
+      </catgry>
+      <catgry>
+        <catValu>2</catValu>
+        <labl>second</labl>
+        <catStat type="freq">5</catStat>
+      </catgry>
+      <catgry>
+        <catValu>3</catValu>
+        <labl>third</labl>
+        <catStat type="freq">5</catStat>
+      </catgry>
+      <varFormat type="numeric">F1.0</varFormat>
+    </var>
+  </dataDscr>
+</codeBook>

@@ -22,7 +22,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Verify macOS signing secrets
         shell: bash
@@ -34,31 +34,19 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
-      - name: Prepare macOS bundled R runtime
-        shell: bash
-        run: |
-          set -euo pipefail
-          archive="$RUNNER_TEMP/darwin-x86.tar.gz"
-          extract_dir="$RUNNER_TEMP/R_Portable_extract"
-          mkdir -p "$extract_dir"
-          gh release download R_Portable --repo dusadrian/binaries --pattern darwin-x86.tar.gz --dir "$RUNNER_TEMP" --clobber
-          if unzip -tq "$archive" >/dev/null 2>&1; then
-            unzip -q "$archive" -d "$extract_dir"
-          else
-            tar -xf "$archive" -C "$extract_dir"
-          fi
-          rm -rf R-runtime
-          if [ -d "$extract_dir/darwin-x86" ]; then
-            cp -R "$extract_dir/darwin-x86" R-runtime
-          else
-            mkdir -p R-runtime
-            cp -R "$extract_dir"/. R-runtime
-          fi
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.6.1'
 
-      - name: Build TypeScript output
-        run: npm run build
+      - name: Prepare bundled R runtime
+        env:
+          SC_GITHUB_TOKEN: ${{ secrets.SC_R_PORTABLE_TOKEN }}
+        run: npm run prepare:r-portable
+
+      - name: Verify conversions and update channels
+        uses: ./.github/actions/check-conversions
 
       - name: Build Electron app (macOS intel, signed)
         run: npx electron-builder --mac dmg zip --x64 --publish never -c.mac.forceCodeSigning=true

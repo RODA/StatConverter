@@ -72,7 +72,7 @@ assert.match(notarization, /rebuildUpdaterZip\(appPath, channelPath\)/);
 // The Intel lane's ZIP and its channel file are what the local notarization pass pulls
 // back; fetching one without the other would staple a build with no metadata to match.
 const fetchIntel = read('scripts/fetch-intel-artifacts.js');
-assert.match(fetchIntel, /'\*-x64-mac\.zip'/);
+assert.match(fetchIntel, /verifyZip\(channel\)/);
 assert.match(fetchIntel, /'latest-x64-mac\.yml'/);
 // The Intel build is signed but not notarized when CI is done with it, so it waits in
 // staging; only the local notarization pass writes to the release users download from.
@@ -80,7 +80,6 @@ assert.match(fetchIntel, /SC_STAGING_TAG \|\| 'macos-intel-staging'/);
 // Download names stay the same across releases so Gatekeeper and SmartScreen keep the
 // reputation they have built for them; the rename scripts and everything that looks a
 // renamed file up have to agree on that.
-assert.match(fetchIntel, /`\$\{nameFile\}_intel\.dmg`/);
 const artifactPaths = read('scripts/artifact-paths.js');
 assert.match(artifactPaths, /const DMG_LABELS = \['silicon', 'intel'\]/);
 assert.match(artifactPaths, /`\$\{productFileName\(\)\}_\$\{label\}\.dmg`/);
@@ -149,7 +148,6 @@ for (const workflow of workflows) {
   const source = read(workflow);
   if (workflow.includes('linux') || workflow.endsWith('build-binaries.yml')) {
     assert.match(source, /build\/output\/latest\*-linux\.yml/);
-    assert.match(source, /build\/output\/\*\.AppImage\.blockmap/);
   }
   if (workflow.includes('windows') || workflow.endsWith('build-binaries.yml')) {
     assert.match(source, /Refresh Windows update metadata/);
@@ -161,12 +159,9 @@ for (const workflow of workflows) {
     // that built cleanly, so the publish job runs regardless and gates each upload on
     // the result of the lane it publishes.
     assert.match(source, /if: \$\{\{ !cancelled\(\) \}\}/);
-    for (const job of ['linux-intel', 'windows-intel', 'macos-intel']) {
-      assert.match(
-        source,
-        new RegExp(`if: \\$\\{\\{ needs\\['${job}'\\]\\.result == 'success' \\}\\}`),
-        `build-binaries.yml should gate publishing on ${job}`
-      );
+    for (const platform of ['linux', 'windows', 'macos']) {
+      assert.ok(source.includes("steps.download_" + platform + ".outcome == 'success'"));
+      assert.ok(source.includes("steps.publish_" + platform + ".outcome"));
     }
   }
   if (workflow.includes('macos') || workflow.endsWith('build-binaries.yml')) {

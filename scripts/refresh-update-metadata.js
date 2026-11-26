@@ -9,7 +9,7 @@
  * the matching blockmap.
  */
 
-const crypto = require('crypto');
+const { sha512: fileDigest } = require('./update-channel');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -18,7 +18,7 @@ const yaml = require('js-yaml');
 const { appBuilderPath } = require('app-builder-bin');
 
 const projectRoot = path.resolve(__dirname, '..');
-const outputDir = path.join(projectRoot, 'build', 'output');
+
 
 function fail(message) {
   throw new Error(message);
@@ -64,7 +64,7 @@ function findPayloadEntry(metadata, payloadName, metadataPath) {
   }
 
   const named = files.find((file) => file && String(file.url) === String(metadata.path));
-  if (named) return named;
+  if (named && path.extname(String(named.url)).toLowerCase() === path.extname(payloadName).toLowerCase()) return named;
 
   const extension = path.extname(payloadName).toLowerCase();
   const byExtension = files.filter(
@@ -80,7 +80,7 @@ function findPayloadEntry(metadata, payloadName, metadataPath) {
   );
 }
 
-function findMetadata(platform) {
+function findMetadata(platform, outputDir) {
   if (!fs.existsSync(outputDir)) {
     fail(`No build output directory at ${outputDir}.`);
   }
@@ -102,11 +102,8 @@ function findMetadata(platform) {
   return path.join(outputDir, candidates[0]);
 }
 
-function sha512Base64(filePath) {
-  return crypto.createHash('sha512').update(fs.readFileSync(filePath)).digest('base64');
-}
-
 function regenerateBlockmap(payloadPath) {
+  const outputDir = path.dirname(payloadPath);
   const blockmapPath = `${payloadPath}.blockmap`;
   const suffix = path.extname(payloadPath) + '.blockmap';
 
@@ -133,9 +130,8 @@ function regenerateBlockmap(payloadPath) {
   return blockmapPath;
 }
 
-function main() {
-  const platform = parsePlatform();
-  const metadataPath = findMetadata(platform);
+function refreshMetadata(platform, outputDir) {
+  const metadataPath = findMetadata(platform, outputDir);
   const payloadName = expectedPayload(platform);
   const payloadPath = path.join(outputDir, payloadName);
 
@@ -150,14 +146,14 @@ function main() {
 
   const entry = findPayloadEntry(metadata, payloadName, metadataPath);
 
-  const blockmapPath = regenerateBlockmap(payloadPath);
-  const sha512 = sha512Base64(payloadPath);
+  if (platform === 'windows') regenerateBlockmap(payloadPath);
+  const sha512 = fileDigest(payloadPath);
   const size = fs.statSync(payloadPath).size;
 
   entry.url = payloadName;
   entry.sha512 = sha512;
   entry.size = size;
-  entry.blockMapSize = fs.statSync(blockmapPath).size;
+  // AppImage differential downloads use the embedded map recorded by electron-builder.
   metadata.path = payloadName;
   metadata.sha512 = sha512;
 
@@ -165,10 +161,13 @@ function main() {
   console.log(`Refreshed ${path.basename(metadataPath)} for ${payloadName}.`);
 }
 
-try {
-  main();
-} catch (error) {
-  console.error('[refresh-update-metadata] Failed.');
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
+if (require.main === module) {
+  try {
+    refreshMetadata(parsePlatform(), path.join(projectRoot, 'build', 'output'));
+  } catch (error) {
+    console.error('[refresh-update-metadata] Failed.');
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 1;
+  }
 }
+module.exports = { refreshMetadata };

@@ -12,8 +12,6 @@ const R_HELPER_REQUIRED_FILES = [
     "utils.R"
 ];
 
-const DEV_MAC_ARM64_PORTABLE_SOURCE = "/Users/dusadrian/Lucru/_R/R_Portable/darwin-arm64";
-
 const isDir = (value: string): boolean => {
     try {
         return fs.statSync(value).isDirectory();
@@ -28,60 +26,6 @@ const isFile = (value: string): boolean => {
     } catch {
         return false;
     }
-};
-
-const newestMtimeMs = (targetPath: string): number => {
-    try {
-        const stat = fs.statSync(targetPath);
-        let latest = stat.mtimeMs;
-
-        if (!stat.isDirectory()) {
-            return latest;
-        }
-
-        for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
-            const childPath = path.join(targetPath, entry.name);
-            latest = Math.max(latest, newestMtimeMs(childPath));
-        }
-
-        return latest;
-    } catch {
-        return 0;
-    }
-};
-
-const shouldRefreshRuntime = (sourceDir: string, targetDir: string): boolean => {
-    if (!isDir(sourceDir)) {
-        return false;
-    }
-
-    if (!isDir(targetDir)) {
-        return true;
-    }
-
-    return newestMtimeMs(sourceDir) > newestMtimeMs(targetDir);
-};
-
-const syncDevEmbeddedRuntime = (fromDir: string): void => {
-    if (app.isPackaged || process.platform !== "darwin" || process.arch !== "arm64") {
-        return;
-    }
-
-    const sourceDir = DEV_MAC_ARM64_PORTABLE_SOURCE;
-    const targetCandidates = [
-        path.resolve(process.cwd(), "R-runtime"),
-        path.resolve(fromDir, "../../R-runtime"),
-        path.resolve(fromDir, "../R-runtime")
-    ];
-    const targetDir = targetCandidates[0];
-
-    if (!shouldRefreshRuntime(sourceDir, targetDir)) {
-        return;
-    }
-
-    fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.mkdirSync(path.dirname(targetDir), { recursive: true });
-    fs.cpSync(sourceDir, targetDir, { recursive: true });
 };
 
 const hasRequiredFiles = (dir: string, requiredFiles: readonly string[]): boolean => {
@@ -128,16 +72,9 @@ const portableRuntimeCandidates = (fromDir: string): string[] => {
         ].filter(Boolean);
     }
 
-    syncDevEmbeddedRuntime(fromDir);
-
-    const macPortableCandidates = process.platform === "darwin"
-        ? [
-            DEV_MAC_ARM64_PORTABLE_SOURCE
-        ]
-        : [];
-
     return [
-        ...macPortableCandidates,
+        process.env.SC_R_RUNTIME_DIR || "",
+        path.resolve(app.getAppPath(), "R-runtime"),
         path.resolve(fromDir, "../../R-runtime"),
         path.resolve(fromDir, "../R-runtime"),
         path.resolve(process.cwd(), "R-runtime"),

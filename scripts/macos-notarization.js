@@ -9,19 +9,16 @@
  * both architectures as one release.
  */
 
-const crypto = require('crypto');
+const { sha512: fileDigest, readChannel, verifyZip, verifyBundle } = require('./update-channel');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
 const {
     DMG_LABELS,
-    archForChannelMetadata,
     projectRoot,
     productAppPathForArch,
-    productAppPaths,
-    productDmgPaths,
-    updateChannelMetadataPaths
+    productDmgPaths
 } = require('./artifact-paths');
 
 const keychainProfile = String(
@@ -167,10 +164,6 @@ function showRecentHistory(count) {
     }
 }
 
-function fileHash(filePath, algorithm, encoding) {
-    return crypto.createHash(algorithm).update(fs.readFileSync(filePath)).digest(encoding);
-}
-
 /**
  * Rebuilds the updater ZIP from the stapled application.
  *
@@ -213,7 +206,7 @@ function rebuildUpdaterZip(appPath, channelPath) {
     fs.renameSync(temporaryZipPath, zipPath);
     fs.renameSync(temporaryBlockMapPath, blockMapPath);
 
-    const sha512 = fileHash(zipPath, 'sha512', 'base64');
+    const sha512 = fileDigest(zipPath);
     zipEntry.size = fs.statSync(zipPath).size;
     zipEntry.sha512 = sha512;
     zipEntry.blockMapSize = fs.statSync(blockMapPath).size;
@@ -231,40 +224,19 @@ function staple() {
     // from its own application, so a half-present set would leave one channel pointing
     // at an unstapled ZIP.
     const dmgPaths = productDmgPaths();
-    const appPaths = productAppPaths();
-
-    // The application is stapled first: the updater ZIP is rebuilt from it, so it has to
-    // carry its ticket before that copy is made.
-    for (const appPath of appPaths) {
-        console.log(`Stapling ${appPath}`);
+    const pairs = ['arm64', 'x64'].map(arch => {
+        const channel = readChannel(path.dirname(dmgPaths[0]), arch);
+        verifyZip(channel);
+        const appPath = productAppPathForArch(arch);
+        if (!appPath) fail('Missing unpacked application for ' + arch);
+        verifyBundle(appPath, arch);
+        return { appPath, channelPath: channel.metadata };
+    });
+    for (const { appPath, channelPath } of pairs) {
         runInherited(['stapler', 'staple', appPath]);
         runInherited(['stapler', 'validate', appPath]);
-    }
-
-    // Each channel is rebuilt from the application of its own architecture. Using
-    // whichever application happened to be present would hand one architecture's users
-    // a binary built for the other.
-    for (const channelPath of updateChannelMetadataPaths()) {
-        const channelName = path.basename(channelPath);
-        const arch = archForChannelMetadata(channelPath);
-
-        if (!arch) {
-            console.warn(`Cannot tell which architecture ${channelName} belongs to; leaving it alone.`);
-            continue;
-        }
-
-        const appPath = productAppPathForArch(arch);
-        if (!appPath) {
-            console.warn(
-                `No ${arch} application is present, so ${channelName} and its ZIP were left alone. `
-                + 'Their architecture has to be stapled where that build was produced.'
-            );
-            continue;
-        }
-
         rebuildUpdaterZip(appPath, channelPath);
     }
-
     for (const dmgPath of dmgPaths) {
         console.log(`Stapling ${dmgPath}`);
         runInherited(['stapler', 'staple', dmgPath]);

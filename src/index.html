@@ -5,7 +5,7 @@
         <meta charset="UTF-8" />
         <title>StatConverter</title>
         <meta charset="UTF-8" />
-        <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
+        <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;" />
 		<link href="../node_modules/bootstrap/dist/css/bootstrap.css" rel="stylesheet" />
 		<style>
 
@@ -150,7 +150,7 @@
 				<div class="tab-pane fade show active p-4" id="v-pills-convert" role="tabpanel" aria-labelledby="v-pills-convert-tab">
 					<div class="row align-items-center mt-3 mb-3">
 						<div class="col-2 text-end">
-							<label for="inputType" class="col-form-label fsize">Encoding</label>
+							<label for="fileEncoding" class="col-form-label fsize">Encoding</label>
 						</div>
 						<div class="col-8">
 							<select class="form-select form-select-sm" id="fileEncoding">
@@ -170,13 +170,6 @@
 						<div class="col-8">
 							<select class="form-select form-select-sm" id="inputType">
 								<option value="none" selected>Select file type</option>
-								<option value="ddi">DDI Codebook</option>
-								<option value="excel">Excel</option>
-								<option value="sas">SAS</option>
-								<option value="xpt">SAS Transport</option>
-								<option value="spss">SPSS</option>
-								<option value="stata">Stata</option>
-								<option value="r">R</option>
 							</select>
 						</div>
 						<div class="col-2"></div>
@@ -205,12 +198,6 @@
 						<div class="col-8">
 							<select class="form-select form-select-sm" id="outputType">
 								<option value="none" selected>Select file type</option>
-								<option value="ddi">DDI Codebook</option>
-								<option value="excel">Excel</option>
-								<option value="xpt">SAS Transport</option>
-								<option value="spss">SPSS</option>
-								<option value="stata">Stata</option>
-								<option value="r">R</option>
 							</select>
 						</div>
 						<div class="col-2"></div>
@@ -311,9 +298,9 @@
 									Equal to: <b><span style="font-family: Courier;">==</span></b> (double equal sign), etc.
 									<br />
 									<br />
-									The input data is generically called "dataset", and the result of the expression should be a logical vector. Examples:<br />
+									Use column names directly. The expression should return TRUE for each row you want to keep.<br />
 									- all cases where age is less than 35:<br /><b><span style="font-family: Courier;">age < 35</span></b><br />
-									- all cases where age is at least 30, out of the first 100 cases:<br /><b><span style="font-family: Courier;">age >= 30 & seq(nrow(dataset)) <= 100</span></b>
+									- all cases where age is at least 30, out of the first 100 cases:<br /><b><span style="font-family: Courier;">age &gt;= 30 &amp; seq_along(age) &lt;= 100</span></b>
 									<br />
 									<br />
 									Values from character categorical variables (or R factors) should be quoted, for example all cases from region "REG1":<br />
@@ -530,102 +517,7 @@
 		</div>
 
 		<script src="../node_modules/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
-		<script>
 
-			const inputType = document.getElementById("inputType");
-			const fileFrom = document.getElementById("fileFrom");
-			const selectFileFrom = document.getElementById("selectFileFrom");
-			const outputType = document.getElementById("outputType");
-			const fileTo = document.getElementById("fileTo");
-			const selectFileTo = document.getElementById("selectFileTo");
-			const startConvert = document.getElementById("startConvert");
-
-			var changeOutputTypeOptions = function (inputTypeValue) {
-				const outputTypeValue = outputType.options[outputType.selectedIndex].value;
-
-				let values = ["none", "ddi", "excel", "xpt", "spss", "stata", "r"];
-				let texts = ["Select file type", "DDI Codebook", "Excel", "SAS Transport", "SPSS", "Stata", "R"];
-
-				for (i = outputType.options.length - 1; i >= 0; i--) {
-					outputType.options[i] = null;
-				}
-
-				for (let i = 0; i < values.length; i++) {
-					if (values[i] != inputTypeValue || inputTypeValue == "none") {
-						let option = document.createElement("option");
-						option.setAttribute("value", values[i]);
-						option.text = texts[i];
-
-						if (values[i] == outputTypeValue) {
-							option.selected = true;
-						}
-
-						outputType.append(option);
-					}
-				}
-
-				outputType.dispatchEvent(new Event("change"));
-			};
-
-			inputType.addEventListener("change", () => {
-				fileFrom.value = "";
-				const inputTypeValue = inputType.options[inputType.selectedIndex].value;
-				if (inputTypeValue != "none") {
-					selectFileFrom.disabled = false;
-					fromTooltip.disable();
-				} else {
-					selectFileFrom.disabled = true;
-					fromTooltip.enable();
-				}
-
-				changeOutputTypeOptions(inputTypeValue);
-			});
-
-			outputType.addEventListener("change", () => {
-				const outputTypeValue = outputType.options[outputType.selectedIndex].value;
-				if (outputTypeValue != "none") {
-					selectFileTo.disabled = false;
-					toTooltip.disable();
-				} else {
-					selectFileTo.disabled = true;
-					toTooltip.enable();
-					startConvert.disabled = true;
-					startConvert.classList.remove("btn-success");
-					startConvert.classList.add("btn-secondary");
-					scTooltip.enable();
-				}
-			});
-
-			fileTo.addEventListener("change", () => {
-				const inputTypeValue = inputType.options[inputType.selectedIndex].value;
-				const outputTypeValue = outputType.options[outputType.selectedIndex].value;
-				if (inputTypeValue != "none" && outputTypeValue != "none" && fileFrom.value != "" && fileTo.value != "") {
-					startConvert.disabled = false;
-					startConvert.classList.remove("btn-secondary");
-					startConvert.classList.add("btn-success");
-					scTooltip.disable();
-				} else {
-					startConvert.disabled = true;
-					startConvert.classList.remove("btn-success");
-					startConvert.classList.add("btn-secondary");
-					scTooltip.enable();
-				}
-			});
-
-			var fromTooltip = new bootstrap.Tooltip(document.getElementById("fromTooltip"), {
-				boundary: document.body, // or document.querySelector('#boundary')
-			});
-
-			var toTooltip = new bootstrap.Tooltip(document.getElementById("toTooltip"), {
-				boundary: document.body, // or document.querySelector('#boundary')
-			});
-
-			var scTooltip = new bootstrap.Tooltip(document.getElementById("startConvertTooltip"), {
-				boundary: document.body, // or document.querySelector('#boundary')
-			});
-
-
-		</script>
 	</body>
 
 </html>

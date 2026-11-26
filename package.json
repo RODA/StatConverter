@@ -4,9 +4,10 @@
   "description": "Statistical package converter using the DDI standard interface",
   "main": "dist/main.js",
   "scripts": {
+    "prebuild": "node -e \"require('node:fs').rmSync('dist', {recursive:true, force:true})\"",
     "build": "tsc",
     "watch": "tsc -w",
-    "lint": "eslint -c .eslintrc --ext .ts ./src",
+    "lint": "eslint src",
     "prepare:r-portable": "node scripts/prepare-r-portable.js",
     "start": "npm run build && cross-env NODE_ENV=development electron ./dist/main.js",
     "predist": "cross-env NODE_ENV=production node scripts/check-env.js && node scripts/update-copyright-year.js --check",
@@ -21,12 +22,14 @@
     "capture:screenshot": "node scripts/capture-screenshot.js",
     "update:year": "node scripts/update-copyright-year.js",
     "verify:mac-signing": "node scripts/verify-macos-signing.js",
-    "verify:update": "node scripts/verify-update-contract.js",
+    "verify:update": "node scripts/verify-update-contract.js && node internal/tests/update-artifacts.cjs",
     "fetch:intel": "node scripts/fetch-intel-artifacts.js",
     "submit": "node scripts/macos-notarization.js submit",
     "history": "node scripts/macos-notarization.js history",
     "staple": "node scripts/macos-notarization.js staple",
-    "publish": "node scripts/publish-artifacts.js"
+    "publish": "node scripts/publish-artifacts.js",
+    "test": "npm run build && electron internal/tests/conversion-electron.cjs",
+    "test:conversions": "npm run build && node internal/tests/conversion-matrix.cjs"
   },
   "repository": {
     "type": "git",
@@ -36,7 +39,9 @@
     "name": "Adrian Dusa",
     "email": "dusa.adrian@gmail.com"
   },
-  "contributors": ["RODA"],
+  "contributors": [
+    "RODA"
+  ],
   "license": "SEE LICENSE IN LICENSE",
   "bugs": {
     "url": "https://github.com/RODA/StatConverter/issues"
@@ -112,36 +117,34 @@
       "provider": "generic",
       "url": "https://github.com/RODA/StatConverter/releases/download/latest",
       "channel": "latest-x64"
-    }
+    },
+    "files": [
+      "dist/**/*.js",
+      "src/index.html",
+      "src/assets/**/*"
+    ],
+    "afterPack": "./scripts/verify-runtime.js"
   },
   "devDependencies": {
-    "app-builder-bin": "5.0.0-alpha.12",
-    "@types/electron": "^1.4.38",
-    "@types/lodash": "^4.17.24",
-    "@types/serviceworker": "^0.0.195",
-    "@types/uuid": "^10.0.0",
+    "@types/node": "^22.13.0",
     "@typescript-eslint/eslint-plugin": "^8.59.0",
     "@typescript-eslint/parser": "^8.59.0",
+    "app-builder-bin": "5.0.0-alpha.12",
     "cross-env": "^10.1.0",
-    "electron": "^39.2.7",
+    "electron": "^45.5.0",
     "electron-builder": "^26.9.0",
     "eslint": "^10.2.1",
-    "ts-loader": "^9.5.7",
-    "ts-node": "^10.9.2",
     "js-yaml": "^4.1.1",
-    "typescript": "^6.0.3",
-    "webpack": "^5.106.2",
-    "webpack-cli": "^7.0.2"
+    "typescript": "^6.0.3"
   },
   "dependencies": {
-    "@xterm/addon-fit": "^0.11.0",
-    "@xterm/xterm": "^6.0.0",
     "bootstrap": "^5.3.8",
-    "electron-updater": "^6.8.4",
-    "lodash": "^4.18.1",
-    "tippy.js": "^6.3.7",
-    "uuid": "^14.0.0",
-    "ws": "^8.20.0"
+    "electron-updater": "^6.8.4"
   },
-  "postinstall": "electron-builder install-app-deps"
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "overrides": {
+    "minimatch@>=7 <11.0.1": "11.0.9"
+  }
 }

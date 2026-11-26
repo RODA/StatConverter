@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
   Generates a Linux-only electron-builder config from package.json build,
-  runs electron-builder for x64 and arm64, and leaves package.json untouched.
+  runs electron-builder for the host architecture, and leaves package.json untouched.
 */
 
 const fs = require('fs');
@@ -64,7 +64,7 @@ function run(cmd, args, opts = {}) {
   );
 
   // Build only Linux targets, do not publish by default
-  const args = ['--linux', '--x64', '--arm64', '--publish', 'never', '-c', cfgPath];
+  const args = ['--linux', '--' + process.arch, '--publish', 'never', '-c', cfgPath];
 
   console.log('Using electron-builder config at', cfgPath);
   await run(bin, args, { cwd: root });

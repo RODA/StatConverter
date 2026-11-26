@@ -1,0 +1,64 @@
+name: Verify published runtime conversions
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  conversions:
+    name: ${{ matrix.platform }} x64
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macOS
+            runner: macos-26-intel
+            archive: darwin-x86.tar.gz
+          - platform: Windows
+            runner: windows-latest
+            archive: windows-x86.zip
+          - platform: Linux
+            runner: ubuntu-24.04
+            archive: linux-x86.tar.gz
+
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: '4.6.1'
+          use-public-rspm: true
+
+      - name: Install application dependencies
+        run: npm ci
+
+      - name: Verify and unpack the published runtime
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          gh release download R_Portable -R dusadrian/binaries --pattern "$ARCHIVE"
+          expected=$(gh api repos/dusadrian/binaries/releases/tags/R_Portable --jq ".assets[] | select(.name == \"$ARCHIVE\") | .digest")
+          actual=$(node -e 'process.stdout.write("sha256:" + require("crypto").hash("sha256", require("fs").readFileSync(process.env.ARCHIVE)))')
+          test "$actual" = "$expected"
+          echo "$ARCHIVE $actual"
+          if [[ "$ARCHIVE" == *.zip ]]; then
+            unzip -q "$ARCHIVE"
+          else
+            tar -xzf "$ARCHIVE"
+          fi
+          mv "${ARCHIVE%%.*}" R-runtime
+          node <<'JS'
+          const { verifyRuntime, evaluate } = require('./scripts/verify-runtime');
+          const runtime = require('node:path').resolve('R-runtime');
+          verifyRuntime(runtime);
+          console.log(evaluate(runtime, 'stopifnot(R.version$arch == "x86_64"); cat(R.version.string, R.version$arch)'));
+          JS
+
+      - uses: ./.github/actions/check-conversions

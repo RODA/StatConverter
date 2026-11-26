@@ -1,7 +1,6 @@
 node_modules/
 dist/
 build/output/
-package-lock.json
 .DS_Store
 docs/images/Thumbs.db
 instructions.txt
@@ -13,3 +12,5 @@ R-runtime/
 *.AppImage
 *.zip
 *.tar.gz
+RELEASING.md
+AGENTS.md

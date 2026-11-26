@@ -51,20 +51,21 @@
 
                     <p>&nbsp;</p>
                     <p>
-                        <a target="_blank" href="https://nodejs.org/download/release/v22.7.0/">Node.js</a> needs
-                        to be installed; we recommend at least version 22, which is what the project currently uses.</p>
+                        <a target="_blank" href="https://nodejs.org/en/download">Node.js</a> needs
+                        to be installed; use version 22.13 or later.</p>
 
                     <p>&nbsp;</p>
-                    <p>Then open a Terminal in the clone of the StatConverter directory, and type:</p>
+                    <p>Install R and its package build tools for your platform. The current portable archives use R 4.6. Run these commands in the cloned repository.</p>
 
 <div>
 <pre class="code">
-npm install
+npm ci
+npm run prepare:r-portable
 </pre>
 </div>
 
                     <p>&nbsp;</p>
-                    <p>After Node.js will install all the necessary modules, type:</p>
+                    <p>Once the dependencies and bundled R runtime are ready, run</p>
 
 <div>
 <pre class="code">
@@ -110,9 +111,7 @@ npm run dist
 <p>&nbsp;</p>
 <p>
     This command builds the application in production mode and dispatches to the appropriate platform-specific
-    packaging flow. On Linux, it uses a dedicated Linux-only build script and then runs the Linux artifact
-    renaming script automatically, so there is no longer any need to edit or remove other platform build
-    configuration by hand.
+    packaging flow. To apply the Linux release filenames after building, run <code>npm run rename:linux</code>.
 </p>
 
 <p>&nbsp;</p>

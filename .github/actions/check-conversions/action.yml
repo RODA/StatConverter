@@ -1,0 +1,28 @@
+name: Check file conversion
+description: Check selections and replacements in Electron, then reopen each exported format in R.
+runs:
+  using: composite
+  steps:
+    - name: Build and check Electron conversions
+      shell: bash
+      run: |
+        if [[ "$RUNNER_OS" == "Linux" ]]; then
+          xvfb-run -a npm test
+        else
+          npm test
+        fi
+    - name: Install independent readback packages
+      shell: Rscript {0}
+      run: |
+        packages <- c("haven", "readxl", "DDIwR", "jsonlite")
+        missing <- setdiff(packages, rownames(installed.packages()))
+        if (length(missing)) {
+            install.packages(missing)
+        }
+        stopifnot(all(vapply(packages, requireNamespace, logical(1), quietly = TRUE)))
+    - name: Check format conversions and SPSS metadata
+      shell: bash
+      run: node internal/tests/conversion-matrix.cjs
+    - name: Check update channels
+      shell: bash
+      run: npm run verify:update

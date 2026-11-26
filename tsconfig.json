@@ -6,7 +6,7 @@
       "esnext",
       "dom"
     ],
-    "target": "es5",
+    "target": "ES2022",
     "ignoreDeprecations": "6.0",
     "module": "commonjs",
     "noImplicitAny": true,
@@ -15,9 +15,9 @@
     "outDir": "dist",
     "strict": true,
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "types": [
-      "node",
-      "lodash"
+      "node"
     ],
     "typeRoots": [
       "node_modules/@types"

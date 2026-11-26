@@ -67,99 +67,29 @@ foreach ($pattern in $patterns) {
     }
 }
 
-# Hide all files in win-unpacked except the executable, resources, and licenses
+# Zip the entire unpacked tree, including DLLs and hidden files.
 $unpackedDir = "build/output/win-unpacked"
-if (Test-Path -LiteralPath $unpackedDir) {
-    # Items to keep visible
-    $exeName = "${name}.exe"
-    $keep = @(
-        $exeName,
-        "resources",
-        "LICENSES.chromium.html",
-        "LICENSE.electron.txt"
-    )
-
-    function Set-Hidden {
-        param(
-            [Parameter(Mandatory = $true)]
-            [string] $Path
-        )
-
-        try {
-            $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
-            $attrs = $item.Attributes
-            $newAttrs = $attrs -bor [IO.FileAttributes]::Hidden
-            if ($attrs -ne $newAttrs) {
-                Set-ItemProperty -LiteralPath $Path -Name Attributes -Value $newAttrs -ErrorAction Stop
-            }
-            Write-Host "Hidden: $Path"
-        } catch {
-            Write-Warning "Failed to hide: $Path - $($_.Exception.Message)"
+$finalDirName = "$($nameForFile)_intel"
+$finalDirPath = "build/output/$finalDirName"
+if (Test-Path -LiteralPath $finalDirPath) { throw "Output folder already exists: $finalDirPath" }
+Rename-Item -LiteralPath $unpackedDir -NewName $finalDirName -ErrorAction Stop
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zipPath = [IO.Path]::GetFullPath("build/output/$finalDirName.zip")
+if (Test-Path $zipPath) { Remove-Item -LiteralPath $zipPath -ErrorAction Stop }
+[IO.Compression.ZipFile]::CreateFromDirectory(
+    [IO.Path]::GetFullPath($finalDirPath), $zipPath, [IO.Compression.CompressionLevel]::Optimal, $true
+)
+$archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+try {
+    $entries = @{}
+    foreach ($entry in $archive.Entries) { $entries[$entry.FullName.Replace('\', '/')] = $entry.Length }
+    $parent = (Resolve-Path $artifactDir).Path
+    foreach ($file in (Get-ChildItem -LiteralPath $finalDirPath -Recurse -File -Force)) {
+        $nameInZip = $file.FullName.Substring($parent.Length + 1).Replace('\', '/')
+        if (!$entries.ContainsKey($nameInZip) -or $entries[$nameInZip] -ne $file.Length) {
+            throw "Windows archive is missing or truncated: $nameInZip"
         }
     }
-
-    # Hide everything in win-unpacked except the allowed items
-    $children = Get-ChildItem -LiteralPath $unpackedDir -Force -ErrorAction SilentlyContinue
-    foreach ($child in $children) {
-        if ($keep -notcontains $child.Name) {
-            Set-Hidden -Path $child.FullName
-        }
-    }
-
-    # Additionally hide resources/assets and resources/page if present
-    $resourcesDir = Join-Path -Path $unpackedDir -ChildPath "resources"
-    foreach ($sub in @("assets", "page")) {
-        $subPath = Join-Path -Path $resourcesDir -ChildPath $sub
-        if (Test-Path -LiteralPath $subPath) {
-            Set-Hidden -Path $subPath
-        }
-    }
-} else {
-    Write-Warning "Unpacked directory not found: $unpackedDir"
-}
-
-# Finally, rename win-unpacked to NAME_intel (NAME from build.productName or package name)
-$finalDirName = "${nameForFile}_intel"
-$finalDirPath = Join-Path -Path "build/output" -ChildPath $finalDirName
-
-if (Test-Path -LiteralPath $unpackedDir) {
-    if (Test-Path -LiteralPath $finalDirPath) {
-        Write-Warning "Target directory already exists: $finalDirPath"
-    } else {
-        try {
-            Rename-Item -LiteralPath $unpackedDir -NewName $finalDirName -ErrorAction Stop
-            Write-Host "Renamed directory to: $finalDirName"
-        } catch {
-            Write-Error "Failed to rename directory: $($_.Exception.Message)"
-            exit 1
-        }
-    }
-}
-
-# Zip the renamed directory (NAME_intel) as NAME_intel.zip in build/output
-if (Test-Path -LiteralPath $finalDirPath) {
-    $zipPath = Join-Path -Path "build/output" -ChildPath ("{0}.zip" -f $finalDirName)
-    try {
-        if (Test-Path -LiteralPath $zipPath) {
-            try {
-                Remove-Item -LiteralPath $zipPath -Force -ErrorAction Stop
-                Write-Host "Removed existing archive: $zipPath"
-            } catch {
-                Write-Warning "Could not remove existing archive: $zipPath - $($_.Exception.Message)"
-            }
-        }
-
-        # Create the archive so that the top-level folder inside the zip is NAME_intel
-        Push-Location "build/output"
-        try {
-            Compress-Archive -Path $finalDirName -DestinationPath ("{0}.zip" -f $finalDirName) -Force -ErrorAction Stop
-        } finally {
-            Pop-Location
-        }
-        Write-Host "Created archive: $zipPath"
-    } catch {
-        Write-Warning "Failed to create zip archive: $($_.Exception.Message)"
-    }
-} else {
-    Write-Warning "Final directory not found for zipping: $finalDirPath"
+} finally {
+    $archive.Dispose()
 }

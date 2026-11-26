@@ -18,6 +18,8 @@ const { spawnSync } = require('child_process');
 
 const { appBundleName, outputDir, productFileName, projectRoot } = require('./artifact-paths');
 
+const { readChannel, verifyZip, verifyBundle } = require('./update-channel');
+
 const sourceRepo = String(process.env.SC_PUBLISH_REPO || 'RODA/StatConverter').trim();
 const sourceTag = String(process.env.SC_STAGING_TAG || 'macos-intel-staging').trim();
 const appDir = path.join(outputDir, 'mac');
@@ -52,48 +54,29 @@ function requireStagingRelease() {
     }
 }
 
-function download() {
-    const nameFile = productFileName();
-    // The blockmap is deliberately absent: staple regenerates it from the rebuilt ZIP.
-    const patterns = [
-        `${nameFile}_intel.dmg`,
-        '*-x64-mac.zip',
-        'latest-x64-mac.yml',
-    ];
-
+function fetchBuild() {
     fs.mkdirSync(outputDir, { recursive: true });
-
-    const args = ['release', 'download', sourceTag, '--repo', sourceRepo, '--dir', outputDir, '--clobber'];
-    for (const pattern of patterns) args.push('--pattern', pattern);
-
-    console.log(`Downloading the Intel build from ${sourceRepo} (${sourceTag}, staging):`);
-    for (const pattern of patterns) console.log(`  ${pattern}`);
-    run('gh', args);
-}
-
-function expandApplication() {
-    const zipPath = fs.readdirSync(outputDir)
-        .filter((name) => /-x64-mac\.zip$/.test(name))
-        .map((name) => path.join(outputDir, name))[0];
-
-    if (!zipPath) {
-        fail('No Intel updater ZIP was downloaded, so the application cannot be expanded.');
+    const temporary = fs.mkdtempSync(path.join(outputDir, '.intel-'));
+    const download = name => run('gh', ['release', 'download', sourceTag, '--repo', sourceRepo,
+        '--dir', temporary, '--pattern', name]);
+    try {
+        download('latest-x64-mac.yml');
+        const channel = readChannel(temporary, 'x64');
+        const dmg = productFileName() + '_intel.dmg';
+        download(path.basename(channel.zip));
+        download(dmg);
+        verifyZip(channel);
+        const expanded = path.join(temporary, 'mac');
+        run('ditto', ['-x', '-k', channel.zip, expanded]);
+        verifyBundle(path.join(expanded, appBundleName()), 'x64');
+        for (const file of [channel.zip, channel.metadata, path.join(temporary, dmg)]) {
+            fs.renameSync(file, path.join(outputDir, path.basename(file)));
+        }
+        if (fs.existsSync(appDir)) fs.renameSync(appDir, path.join(temporary, 'previous-mac'));
+        fs.renameSync(expanded, appDir);
+    } finally {
+        fs.rmSync(temporary, { recursive: true, force: true });
     }
-
-    // A stale application would be stapled and re-zipped in place of the one just
-    // downloaded, so the directory is replaced rather than merged into.
-    fs.rmSync(appDir, { recursive: true, force: true });
-    fs.mkdirSync(appDir, { recursive: true });
-
-    console.log(`Expanding ${path.basename(zipPath)} into ${path.relative(projectRoot, appDir)}`);
-    run('ditto', ['-x', '-k', zipPath, appDir]);
-
-    const appPath = path.join(appDir, appBundleName());
-    if (!fs.existsSync(appPath)) {
-        fail(`Expanding ${path.basename(zipPath)} did not produce ${appPath}.`);
-    }
-
-    console.log(`Ready: ${path.relative(projectRoot, appPath)}`);
 }
 
 function main() {
@@ -103,8 +86,7 @@ function main() {
 
     requireGitHubCli();
     requireStagingRelease();
-    download();
-    expandApplication();
+    fetchBuild();
 
     console.log('');
     console.log('Both architectures are now present. Next: npm run submit, then npm run staple.');
