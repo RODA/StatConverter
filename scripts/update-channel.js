@@ -44,8 +44,8 @@ function verifyBundle(bundle, arch) {
     if (value('CFBundleShortVersionString') !== getVersionInfo().normalizedVersion) {
         throw new Error('Unexpected application version in ' + bundle);
     }
-    execFileSync('lipo', ['-verify_arch', arch === 'x64' ? 'x86_64' : arch,
-        path.join(bundle, 'Contents', 'MacOS', value('CFBundleExecutable'))]);
+    const binary = path.join(bundle, 'Contents', 'MacOS', value('CFBundleExecutable'));
+    execFileSync('lipo', [binary, '-verify_arch', arch === 'x64' ? 'x86_64' : arch]);
 }
 
 module.exports = { sha512, readChannel, verifyZip, verifyBundle };

@@ -3,15 +3,23 @@ description: Check selections and replacements in Electron, then reopen each exp
 runs:
   using: composite
   steps:
-    - name: Build and check Electron conversions
+    - name: Build StatConverter
+      id: build
+      shell: bash
+      run: npm run build
+    - name: Check Electron conversions
       shell: bash
       run: |
         if [[ "$RUNNER_OS" == "Linux" ]]; then
-          xvfb-run -a npm test
+          sudo chown root:root node_modules/electron/dist/chrome-sandbox
+          sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+          xvfb-run -a npx --no-install electron internal/tests/conversion-electron.cjs
         else
-          npm test
+          npx --no-install electron internal/tests/conversion-electron.cjs
         fi
     - name: Install independent readback packages
+      id: readback
+      if: ${{ !cancelled() && steps.build.outcome == 'success' }}
       shell: Rscript {0}
       run: |
         packages <- c("haven", "readxl", "DDIwR", "jsonlite")
@@ -21,6 +29,7 @@ runs:
         }
         stopifnot(all(vapply(packages, requireNamespace, logical(1), quietly = TRUE)))
     - name: Check format conversions and SPSS metadata
+      if: ${{ !cancelled() && steps.readback.outcome == 'success' }}
       shell: bash
       run: node internal/tests/conversion-matrix.cjs
     - name: Check update channels

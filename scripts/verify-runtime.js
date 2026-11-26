@@ -12,8 +12,9 @@ function evaluate(directory, expression) {
     const env = { ...process.env, R_HOME: directory, R_LIBS: lib, R_LIBS_USER: lib, R_LIBS_SITE: lib,
         PATH: path.join(directory, 'bin') + path.delimiter + process.env.PATH };
     if (process.platform === 'linux') env.LD_LIBRARY_PATH = path.join(directory, 'lib') + ':' + (env.LD_LIBRARY_PATH || '');
-    return execFileSync(runtimeR(directory), ['--vanilla', '--slave', '-e', expression],
-        { env, encoding: 'utf8', timeout: 60000 }).trim();
+    const args = process.platform === 'win32' ? ['--vanilla', '-'] : ['--vanilla', '--slave'];
+    return execFileSync(runtimeR(directory), args,
+        { env, input: expression + '\n', encoding: 'utf8', timeout: 60000 }).trim();
 }
 
 const conversionPackageCheck = `packageVersion("DDIwR") >= "0.24.2" && local({
@@ -34,7 +35,7 @@ function verifyRuntime(directory, arch = process.arch) {
     const { version, loaded } = JSON.parse(evaluate(directory, expression));
     if (process.platform === 'darwin') {
         const machine = arch === 'x64' ? 'x86_64' : arch;
-        execFileSync('lipo', ['-verify_arch', machine, runtimeR(directory)]);
+        execFileSync('lipo', [runtimeR(directory), '-verify_arch', machine]);
         const files = new Set([runtimeR(directory), ...loaded.filter(Boolean)]);
         for (const file of files) {
             if (file === 'base') continue;
