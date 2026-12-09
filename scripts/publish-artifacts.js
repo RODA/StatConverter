@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('node:os');
 const { spawnSync, execFileSync } = require('child_process');
+const { cleanPublishedRun } = require('./intel-release-source');
 
 const { projectRoot, productDmgPaths, outputDir, appBundleName } = require('./artifact-paths');
 
@@ -168,6 +169,15 @@ function main() {
     upload(filePaths);
 
     if (dryRun) reportPageLinks(filePaths);
+    if (!dryRun && !allowUnstapled && process.platform === 'darwin') {
+        cleanPublishedRun({
+            repo: 'RODA/StatConverter',
+            releaseRepo: targetRepo,
+            releaseTag: targetTag,
+            uploaded: filePaths,
+            appName: appBundleName()
+        });
+    }
 }
 
 try {

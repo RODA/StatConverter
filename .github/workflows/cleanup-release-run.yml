@@ -1,0 +1,56 @@
+name: Clean up published release runs
+
+on:
+  workflow_run:
+    workflows:
+      - build Linux Intel
+      - build Windows Intel
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  cleanup:
+    if: >-
+      github.event.workflow_run.event == 'workflow_dispatch' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete the completed run after confirming publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          WORKFLOW_PATH: ${{ github.event.workflow_run.path }}
+        run: |
+          set -euo pipefail
+          case "$WORKFLOW_PATH" in
+            .github/workflows/build-linux-intel.yml)
+              publications='[["linux-intel","Publish assets to GitHub Release"]]'
+              ;;
+            .github/workflows/build-windows-intel.yml)
+              publications='[["windows-intel","Publish assets to GitHub Release"]]'
+              ;;
+            *) exit 0 ;;
+          esac
+
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
+          jobs=$(gh api --paginate --slurp "$endpoint/attempts/1/jobs?per_page=100")
+          if ! jq -e --argjson publications "$publications" '
+            [.[].jobs[]] as $jobs |
+            all($jobs[]; .conclusion == "success" or .conclusion == "skipped") and
+            all($jobs[]; (.name | test("^macos(?:-intel)?$") | not) or .conclusion == "skipped") and
+            any($publications[]; . as [$job, $step] |
+              any($jobs[]; .name == $job and .conclusion == "success" and
+                any(.steps[]; .name == $step and .conclusion == "success")))
+          ' <<<"$jobs" >/dev/null; then
+            echo "Kept run $RUN_ID. It includes a Mac build or lacks a successful Release upload."
+            exit 0
+          fi
+          gh api "$endpoint" | jq -e '
+            .status == "completed" and .conclusion == "success" and .run_attempt == 1
+          ' >/dev/null
+          gh api --method DELETE "$endpoint"
+          echo "Deleted published run $RUN_ID and its Actions artifacts."

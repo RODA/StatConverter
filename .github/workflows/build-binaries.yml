@@ -187,6 +187,9 @@ jobs:
       - name: Rename macOS artifacts
         run: npm run rename:mac
 
+      - name: Record the Intel release source
+        run: node scripts/intel-release-source.js build/output
+
       - name: Upload macOS artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -196,6 +199,7 @@ jobs:
             build/output/*-mac.zip
             build/output/*-mac.zip.blockmap
             build/output/*-mac.yml
+            build/output/StatConverter-intel-source.json
           if-no-files-found: error
 
   publish-release:

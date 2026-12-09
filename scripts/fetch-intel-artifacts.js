@@ -15,6 +15,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { clearReceipt, rememberBuild } = require('./intel-release-source');
 
 const { appBundleName, outputDir, productFileName, projectRoot } = require('./artifact-paths');
 
@@ -74,6 +75,7 @@ function fetchBuild() {
         }
         if (fs.existsSync(appDir)) fs.renameSync(appDir, path.join(temporary, 'previous-mac'));
         fs.renameSync(expanded, appDir);
+        return { zip: path.join(outputDir, path.basename(channel.zip)), dmg: path.join(outputDir, dmg) };
     } finally {
         fs.rmSync(temporary, { recursive: true, force: true });
     }
@@ -85,8 +87,17 @@ function main() {
     }
 
     requireGitHubCli();
+    clearReceipt();
     requireStagingRelease();
-    fetchBuild();
+    const { zip, dmg } = fetchBuild();
+    rememberBuild({
+        repo: 'RODA/StatConverter',
+        sourceRepo,
+        sourceTag,
+        application: path.join(appDir, appBundleName()),
+        zip,
+        dmg
+    });
 
     console.log('');
     console.log('Both architectures are now present. Next: npm run submit, then npm run staple.');

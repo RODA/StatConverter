@@ -69,6 +69,9 @@ jobs:
       - name: Rename macOS artifacts
         run: npm run rename:mac
 
+      - name: Record the Intel release source
+        run: node scripts/intel-release-source.js build/output
+
       # Staging, not the download release: these assets are signed but not yet
       # notarized, and publishing them where users can reach them would hand Intel
       # users a Gatekeeper warning until the release machine catches up. That machine
@@ -97,3 +100,4 @@ jobs:
             build/output/*-mac.zip
             build/output/*-mac.zip.blockmap
             build/output/*-mac.yml
+            build/output/StatConverter-intel-source.json
