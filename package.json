@@ -4,6 +4,7 @@
   "description": "Statistical package converter using the DDI standard interface",
   "main": "dist/main.js",
   "scripts": {
+    "postinstall": "node internal/tools/patch-node-gyp.js",
     "prebuild": "node -e \"require('node:fs').rmSync('dist', {recursive:true, force:true})\"",
     "build": "tsc",
     "watch": "tsc -w",
@@ -138,6 +139,7 @@
     "typescript": "^6.0.3"
   },
   "dependencies": {
+    "@popperjs/core": "^2.11.8",
     "bootstrap": "^5.3.8",
     "electron-updater": "^6.8.4"
   },
@@ -145,6 +147,9 @@
     "node": ">=22.13.0"
   },
   "overrides": {
-    "minimatch@>=7 <11.0.1": "11.0.9"
+    "@electron/asar": "4.3.4",
+    "minimatch@>=7 <11.0.1": "11.0.12",
+    "node-gyp": "12.4.0",
+    "tar": "8.1.5"
   }
 }
